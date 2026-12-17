@@ -1,0 +1,94 @@
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Jupyter
+.ipynb_checkpoints/
+
+# macOS
+.DS_Store
+
+# VSCode
+.vscode/
+
+# Claude Code local settings (personal machine paths)
+.claude/settings.local.json
+.claude/
+CLAUDE.md
+
+
+
+
+# LaTeX build artifacts
+*.aux
+*.bbl
+*.bcf
+*.blg
+*.idx
+*.ilg
+*.ind
+*.lof
+*.log
+*.lot
+*.out
+*.run.xml
+*.toc
+*.fls
+*.fdb_latexmk
+*.synctex.gz
+
+# latexmk
+*.dvi
+
+# BibTeX intermediate
+*.bib.bak
+
+# MacOS noise
+*.lb
+
+
+# Hydra outputs
+outputs/
+multirun/
+.hydra/
+saved_runs/
+
+# Weights and Biases 
+wandb/
+
+# MLflow
+mlflow.db
+mlruns/
+
+# Logs
+*.log
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Report (kept out of the repo)
+/report/
+
+# Working figures (the notebook writes here; curated images go in generated_images/)
+/images/
+
+
+
+
+
+
+
+*.pt
+data/
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
+.ipynb_checkpoints/
+.pytest_cache/
+mlruns/
+wandb/

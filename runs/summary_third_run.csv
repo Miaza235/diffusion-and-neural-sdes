@@ -1,0 +1,3 @@
+name,model,hidden_dim,base_channels,batch_size,sigma_max,epochs,params,train_time_s,train_time_min
+unet_s30_long,unet,16,16,128,30.0,100,1940961,2633.1873442549986,43.88645573758331
+unet_s30_c64,unet,64,64,128,30.0,50,31031169,3200.3948498959944,53.33991416493324

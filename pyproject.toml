@@ -1,0 +1,43 @@
+[project]
+name = "diffusion-and-neural-sdes"
+version = "0.1.0"
+description = "Score-based diffusion via VE-SDE on GMM, Two-Moons, and MNIST"
+requires-python = ">=3.11"
+
+dependencies = [
+  "torch",
+  "torchvision",
+  "scikit-learn",
+  "numpy",
+  "pandas",
+  "tqdm",
+  "matplotlib",
+  "torchsde>=0.2.6",
+]
+
+[dependency-groups]
+dev = ["ipykernel"]
+
+# Allegro's gpusmall nodes have Pascal-generation GTX 1080 Ti GPUs (CC 6.1).
+# The default (newest) torch wheel only ships kernels for CC 7.5+, so on
+# Linux we pin to the CUDA 11.8 build, which still includes Pascal kernels.
+# macOS keeps installing the normal PyPI wheel (CPU/MPS), unaffected.
+[tool.uv.sources]
+torch = [
+  { index = "pytorch-cu118", marker = "sys_platform == 'linux'" },
+]
+torchvision = [
+  { index = "pytorch-cu118", marker = "sys_platform == 'linux'" },
+]
+
+[[tool.uv.index]]
+name = "pytorch-cu118"
+url = "https://download.pytorch.org/whl/cu118"
+explicit = true
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["."]

@@ -1,0 +1,871 @@
+\documentclass[11pt]{article}
+
+% --------------------
+% Packages (minimal)
+% --------------------
+\usepackage[a4paper, left=1in, right=1in, top=0.85in, bottom=0.85in]{geometry}
+\usepackage{amsmath, amssymb, amsthm}
+\usepackage{graphicx}
+\usepackage{enumitem}
+\usepackage{hyperref}
+
+
+
+%% algorithims
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{float}
+
+% table
+\usepackage{booktabs} 
+% --------------------
+% Bibliography
+% --------------------
+\usepackage[
+    backend=biber,
+    style=alphabetic,
+    sorting=nyt
+]{biblatex}
+\addbibresource{seminar.bib} % your .bib file
+
+% --------------------
+% Title info
+% --------------------
+\title{Project Report}
+\author{Dr. Mia Conlon\\ Topics in Stochastic Processes \\ Lecturer : Dr. Wei Zhang
+}
+\date{\today}
+
+\begin{document}
+
+
+% --------------------
+% Title page
+% --------------------
+\begin{titlepage}
+    \centering
+    {\Large Topics in Stochastic Processes and Machine Learning  \par}
+    \vspace{2cm}
+    
+    {\LARGE \textbf{Score-Based Generative Modelling Through Stochastic Differential Equations}\par}
+    \vspace{1.5cm}
+    
+    {\large Dr. Mia Conlon \par}
+    \vspace{0.5cm}
+    
+    {\large \today\par}
+    \vfill
+\end{titlepage}
+
+% --------------------
+% Abstract
+% --------------------
+\begin{abstract}
+We implement score-based generative modelling using stochastic differential equations. 
+We evaluate it on the Moons, MNIST datasets and Gaussian mixture models. 
+
+% GMM
+The Gaussian Mixture works as a control since we have an analytic expression for the score and we can generate the training data with explicit parameters. We trained our score network on a chosen Gaussian mixture model, then the reverse stochastic differential equation was able to generate new samples. We then fitted Gaussian parameters to the new sample and found they recovered the training data parameters
+ to within 1\% for the dominant component. But crucially a nearest neighbour novelty ratio of 0.974, which indicates a new sample not just memorisation. 
+ Additionally we found that the score network agrees with the analytic expression for the exact score to within a few percent at intermediate noise levels. 
+
+% Moons
+On Moons, we show that an MLP score network can also generate new samples, we then went on to compare an MLP and a Residual Network and showed they can both reached the finite sample floor by 50 epochs. 
+
+% MNIST
+On MNIST we found that architecture makes the biggest difference, even very large MLPs (7M parameters) produced only noise, wheras a CNN (1.94M) generates recognisable digit. A digit classifier trained independently on MNIST produces a 0.90 classifier confidence  on our samples compared to 0.99 for the training data.
+\end{abstract}
+
+%
+% We use a GMM as a validation framework for score-based diffusion. Its closure under Gaussian perturbation gives interpretable ground truth throughout: the forward-time density and its score are available analytically, while fitting a GMM to generated samples allows the recovered mixture parameters to be compared with the original distribution
+
+
+\newpage
+% --------------------
+% Introduction
+% --------------------
+\section{Introduction}
+
+% generative modelling 
+Stochastic Differential Equations (SDEs) model systems subject to both deterministic dynamics and random fluctuations. 
+Naturally they arise in thermodynamic systems, chemical reactions and even epidemiology.
+Another avenue where SDEs have recently arisen is in generative modelling.
+The central aim of generative modelling is to learn a probability distribution from data, and to use the learned distribution to produce new samples which are sufficiently similar to the original dataset. 
+%
+Score-based generative modelling uses a score for generating samples from a probability distribution by trying to match its, generally unknown exactly, score~\cite{hyvarinen2005scorematching}.
+%
+Score-Based Diffusion models (SBD) do this by perturbing the data distribution towards a noise distribution, and then simulating a learned reverse-time stochastic process to generate new samples. 
+%
+In this report we implement SBD using a variance-exploding SDE on Gaussian Mixture Models (GMM), Moons and MNIST datasets.
+
+Section~\ref{sec:ScoreBased} introduces the essential background,
+Section~\ref{sec:implement} describes our implementation,
+Section~\ref{sec:results} presents the numerical experiments and finally in Section~\ref{sec:conclusion} we draw conclusions and discuss future directions.  
+
+
+
+\begin{quote}
+``Creating noise from data is easy; creating data from noise is generative modeling.''
+\hfill --- Song et al.~\cite{ScoreBaseSDE}
+\end{quote}
+
+
+
+
+
+
+
+\section{Score-Based Generative Modelling}
+\label{sec:ScoreBased}
+Let \(p_0\) denote the unknown data distribution and let \(p_t\) denote
+the distribution after perturbing the data for time \(t\). 
+The central quantity in this framework is the score
+\begin{equation}
+s^\star(\mathbf{x},t)
+=
+\nabla_{\mathbf{x}}\log p_t(\mathbf{x}),
+\end{equation}
+which points towards regions of increasing probability density. Since
+\(p_t\) is unknown, we approximate its score with a neural network
+\(s_\theta(\mathbf{x},t)\).
+
+
+Song et al proposed in \cite{ScoreBaseSDE}, that this could be done with SDEs and using a score network $s_{\theta}$ to model the generally unknown $s^{\star}$. 
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=\textwidth]{images/diffusion_schematic}
+    \caption{Schematic of SBD. Picture taken from~\cite{ScoreBaseSDE}. }
+    \label{fig:Schematic}
+\end{figure}
+
+
+
+\subsection{Forward variance-exploding diffusion process}
+\label{sec:Forward} 
+The forward SDE is a prescribed map from data to noise, specifically it is a continuous time Markov process driven by Brownian motion. 
+% Intuitively the idea is that we want to generate a map which perturbs our dataset by noise, so that we can .
+We use the variance-exploding SDE (VE-SDE)
+\begin{equation}
+dX_t=g(t)\,dW_t,
+\end{equation}
+with zero drift and diffusion coefficient
+\begin{equation}
+g(t)
+	=
+	\sigma(t)
+	\sqrt{\frac{2\log(\sigma_{\max}/\sigma_{\min})}{T}} \, , \quad \text{where} \, 
+\sigma(t)
+=
+\sigma_{\min}
+\left(\frac{\sigma_{\max}}{\sigma_{\min}}\right)^{t/T}.
+\end{equation}
+They are called VE-SDEs since the noise/perturbation is growing exponentially from data to pure noise over time. In this work, we fix $\sigma_{\min}=0.01$ and choose $\sigma_{\max}=10$ for the GMM and the two-moons architecture comparison, $\sigma_{\max}=5$ for the two-moons depth sweep, and $\sigma_{\max}=30$ for MNIST.
+The accumulated noise between time \(0\) and \(t\) has standard deviation
+\begin{equation}
+r(t)
+=
+\sqrt{\sigma(t)^2-\sigma_{\min}^2}.
+\end{equation}
+Hence the perturbation kernel is
+\begin{equation}
+X_t\mid X_0=\mathbf{x}_0
+\sim
+\mathcal N(\mathbf{x}_0,r(t)^2I),
+\qquad
+X_t=X_0+r(t)\mathbf{z},
+\quad
+\mathbf{z}\sim\mathcal N(0,I).
+\label{eq:perturbkernel}
+\end{equation}
+
+%
+% Since the VE-SDE has zero drift, the conditional variance satisfies
+% $\tfrac{\mathrm{d}}{\mathrm{d}t}\mathrm{Var}(X_t\mid X_0)=g(t)^2$. Writing
+% $a=2\log(\sigma_{\max}/\sigma_{\min})/T$, so that $g(t)^2=a\,\sigma(t)^2$, we obtain
+% \begin{equation}
+% r(t)^2 = \int_0^t g(s)^2\,\mathrm{d}s
+% = \sigma_{\min}^2\,a\int_0^t e^{as}\,\mathrm{d}s
+% = \sigma(t)^2-\sigma_{\min}^2 ,
+% \end{equation}
+% which gives the perturbation kernel \eqref{eq:perturbkernel}. Note that
+% $r(t)\approx\sigma(t)$ once $\sigma(t)\gg\sigma_{\min}$; the two are used
+% interchangeably in the implementation.
+
+\subsection{Denoising Score Matching}
+\label{sec:ScoreMatching}
+Score matching is a training principle wherein we try to learn a model $s_{\theta}$ whose vector field matching the score of the log density of the probability distribution
+\begin{equation}
+	s_{\theta}(x_{t}, t) \simeq \nabla_{x} \log p_{t}(x_{t}) \, ,
+\end{equation}
+where $p_{t}$ is the a priori unknown probability distribution, so therefore we can not directly use the score as a target function. 
+
+Although the marginal score \(\nabla_{\mathbf{x}}\log p_t(\mathbf{x})\)
+is unknown, the score of the Gaussian perturbation kernel is known:
+\begin{equation}
+\nabla_{\mathbf{x}_t}
+\log p_{0t}(\mathbf{x}_t\mid\mathbf{x}_0)
+=
+-\frac{\mathbf{z}}{r(t)}.
+\end{equation}
+We therefore train \(s_\theta\) using denoising score matching:
+\begin{equation}
+\mathcal{L}(\theta)
+=
+\frac12\mathbb{E}_{\mathbf{x}_0,t,\mathbf{z}}
+\left[
+\left\|
+r(t)s_\theta(\mathbf{x}_t,t)+ z
+\right\|_2^2
+\right].
+\end{equation}
+Minimising this loss makes the network approximate the marginal score
+\(s^\star(x,t)\).
+
+
+
+
+\subsection{Reverse-Time SDE and Sampling}
+\label{sec:Reverse}
+% what is Reverse-time SDE
+Once the score network has been trained we can generate new samples by solving the reverse-time SDE~\cite{ScoreBaseSDE}:
+\begin{equation}
+	d X_t
+	=
+	\left[
+	-g(t)^2 s_\theta({X}_t,t)
+	\right]dt
+	+
+	g(t)\,d\overline{{W}}_t,
+	\qquad t:T\rightarrow 0.
+\end{equation}
+where $\overline{W}$ is a standard Wiener process where time flows from $T$ to $0$, and $dt$ is an infinitesimal negative timestep. The process is initialised from Gaussian noise at time $T$ and numerically integrated backwards to a small positive time. Initially we can think of this as the learned score function giving a sequence of denoising ``directions'' which is directing random noise towards regions (vectors) which are similar to the training distribution. 
+
+
+The exact terminal distribution is
+\(p_T=p_0 * \mathcal N(0,r(T)^2I)\). For sufficiently large
+\(\sigma_{\max}\), the injected noise dominates the data scale, so we
+approximate it by \(\mathcal N(0,\sigma_{\max}^2I)\) when initialising
+reverse-time sampling. In \cite{ImprovedTechnique}, Song et al give a criterion the initial noise scale, they state that one should have
+\begin{equation}
+	\sigma_{\max} > \text{max}\left[d_{i,j}(x_{i}, x_{j})\right] , 
+	\label{eq:criterion}
+\end{equation}
+which is that $\sigma_{max}$ should be as large as the maximum Euclidean distance between all pairs of training points. We used this criterion in most of our experiments and found it improved the generated images. 
+
+\section{Algorithm and Implementation}
+\label{sec:implement}
+We implemented our numerical experiments in PyTorch~\cite{PyTorch}, using the VE SDE introduced in Section~\ref{sec:ScoreBased}. 
+
+
+
+\subsection{Variance-Exploding Stochastic Differential Equation}
+The implementation directly evaluates the noise schedule \(\sigma(t)\) and
+the perturbation standard deviation \(r(t)\) defined in
+Section~\ref{sec:Forward}. Noisy training inputs are formed as
+\(\mathbf{x}_t=\mathbf{x}_0+r(t)\mathbf{z}\), exactly as in the
+perturbation kernel.
+
+
+\subsection{Score Network Architectures}
+We consider several different neural network (NN) architectures to approximate the time-dependent score $(\nabla_x\log p_t(x))$ by a neural network $(s_\theta(x,t))$. The NN receives the noisy sample ($x_{t}$) and its noise time ($t$). 
+
+% MLP and ResNet
+For the two-moons experiments we use a variety of fully connected Multi Layer Perceptrons (MLP) and Residual-MLP (ResNet)~\cite{ResNet} architectures. 
+
+% U-Net
+For the MNIST dataset we mainly use a convolutional NN (CNN), based on the U-Net architecture~\cite{UNET}. 
+The U-Net receives the noisy digit image $x_{t}$ and additionally a second  spatially constant channel containing $\log(\sigma(t))$,which informs the network of the current noise level: 
+\begin{equation}
+	(x_{t} , \log(\sigma(t))) \mapsto  s_{\theta}(x_{t} , t) \, ,
+\end{equation}
+the network can then therefore learn the appropriate score, and denoising direction at each diffusion time. 
+
+
+\subsection{Training and Euler-Maruyama Sampling}
+\label{sec:train}
+The Euler-Maruyama update scheme is used for forward and reverse-time simulation.
+For a reverse-time grid, \(\Delta t<0\), so the drift term retains the signed
+increment \(\Delta t\), while the stochastic term uses \(\sqrt{|\Delta t|}\),
+since Brownian increments have variance \(|\Delta t|\).
+
+Rather than use the score network for evaluation and sampling, we use an Exponential Moving Average (EMA) network, which is a frozen copy of the score network whose weights are a slowly varying average of the trained score network's weights
+\begin{equation}
+	\theta_{\text{EMA}}^{(k)} = \beta \, \theta_{\text{EMA}}^{(k-1)} + ( 1 - \beta) \, \theta^{(k)} \,  ,
+\end{equation}
+following~\cite{ScoreBaseSDE}, we set $\beta = 0.99$.
+
+
+\begin{algorithm}
+\caption{Score-matching training (VE-SDE). Adapted from~\cite{ScoreBaseSDE}.}
+\label{alg:training}
+\footnotesize
+\begin{algorithmic}[1]
+\Require dataset $\mathcal{D}$, noise bounds $\sigma_{\min}, \sigma_{\max}$, max diffusion time $T$, epochs, batch size, learning rate $\eta$, EMA decay $\beta$
+\State Initialise score network parameters $\theta$
+\State $\theta_{\text{EMA}} \leftarrow \theta$
+\For{epoch $= 1$ to epochs}
+    \For{each batch $\mathbf{x}_0 \sim \mathcal{D}$}
+        \State Sample $t \sim \text{Uniform}(\epsilon, T)$ independently per example
+        \State $\sigma(t) \leftarrow \sigma_{\min}(\sigma_{\max}/\sigma_{\min})^{t}$
+        \State $\mathbf{z} \sim \mathcal{N}(\mathbf{0}, \mathbf{I})$
+        \State $\mathbf{x}_t \leftarrow \mathbf{x}_0 + \sigma(t)\,\mathbf{z}$
+        \State $\mathcal{L}(\theta) \leftarrow \tfrac{1}{2}\left\| \sigma(t)\, s_\theta(\mathbf{x}_t, t) + \mathbf{z} \right\|_2^2$
+        \State Update $\theta$ via Adam using $\nabla_\theta \mathcal{L}(\theta)$
+        \State $\theta_{\text{EMA}} \leftarrow \beta\, \theta_{\text{EMA}} + (1-\beta)\, \theta$
+    \EndFor
+\EndFor
+\State \Return $\theta_{\text{EMA}}$
+\end{algorithmic}
+\end{algorithm}
+
+
+For reverse-time sampling, let \(T=t_0>\cdots>t_N=\epsilon\) and
+\(\Delta t_i=t_{i+1}-t_i<0\). Starting from
+\(\mathbf{y}_0\sim\mathcal N(0,\sigma_{\max}^2I)\), Euler--Maruyama gives
+\[
+\mathbf{y}_{i+1}
+=
+\mathbf{y}_i
+-
+g(t_i)^2s_{\theta_{\mathrm{EMA}}}(\mathbf{y}_i,t_i)\Delta t_i
++
+g(t_i)\sqrt{|\Delta t_i|}\mathbf{z}_i,
+\qquad
+\mathbf{z}_i\sim\mathcal N(0,I).
+\]
+
+
+
+After reverse-time sampling, we applied a Tweedie denoising step following Song et al,~\cite{ScoreBaseSDE}. In Section~\ref{sec:NumConfig} we state our optimisation schemes.
+
+
+
+
+
+\section{Numerical Experiments and Results}
+\label{sec:results}
+We chose to test the algorithm on; Gaussian Mixture Model, Two Moons and  MNIST.
+
+\subsection{Evaluation: Normalized Sliced Wasserstein Distance}
+We evaluate generated sample quality using the sliced Wasserstein distance \cite{bonneel2015sliced,karras2018progressive}.
+Raw Sliced Wasserstein Distance (SWD) is uninterpretable without context. To make quality comparable across datasets, we anchor SWD using two reference points: a \textit{floor} (SWD between two halves of real data, measuring finite-sample noise) and a \textit{ceiling} (SWD between real data and a Gaussian fit). Normalized SWD is then:
+$$\text{SWD}_{\text{norm}} = \frac{\text{SWD}_{\text{model}} - \text{SWD}_{\text{floor}}}{\text{SWD}_{\text{ceiling}} - \text{SWD}_{\text{floor}}}$$
+where $\text{SWD}_{\text{norm}} = 0$ means indistinguishable from real data, $= 1$ means no better than Gaussian, and $> 1$ means worse than Gaussian.
+
+\subsection{Gaussian Mixture Model}
+\label{sec:GMM}
+Our core idea is we have a data distribution with known parameters, we can train our pipeline on it, make a new sample and accurately compare it to the explicitly generated training sample. 
+A GMM is a weighted combination of Gaussian clouds.
+\begin{equation}
+	p(\mathbf x) = \sum_{k=1}^{K} w_k \, \mathcal N(\mathbf x \mid \mu_k, \Sigma_k),
+	\qquad \sum_{k=1}^{K} w_k = 1, \quad w_k \geq 0 ,
+\end{equation}
+where each component is the usual normal density
+\begin{equation}
+	\mathcal N(\mathbf x \mid \mu, \Sigma) =
+	\frac{1}{(2 \pi)^{N/2} |\Sigma|^{1/2}}
+	\exp\left( -\tfrac{1}{2} (\mathbf x - \mu)^{\top} \Sigma^{-1} (\mathbf x - \mu) \right) \, ,
+\end{equation}
+where $\mu \in \mathbb{R}^N$ is the mean vector and $\Sigma \in \mathbb{R}^{N\times N}$ the covariance matrix.
+A GMM stays a GMM under the forward VE process, since convolving
+with the perturbation kernel $\mathcal N(0, \sigma(t)^2 I)$ just inflates every
+covariance,
+\begin{equation}
+	p_t(\mathbf x) = \sum_{k=1}^{K} w_k \,
+	\mathcal N\!\left(\mathbf x \mid \mu_k, \ \Sigma_k + \sigma(t)^2 I \right) ,
+\end{equation}
+so the score is available in closed form for every noise level,
+\begin{equation}
+	\nabla_{\mathbf x} \log p_t(\mathbf{x}) =
+	- \sum_{k=1}^{K} \gamma_k(\mathbf{x} , t) \,
+	\left( \Sigma_k + \sigma(t)^2 I \right)^{-1} (\mathbf{x} - \mu_k) ,
+\end{equation}
+where
+\begin{equation}
+	\gamma_k(\mathbf{x},t)
+	=
+	\frac{
+	w_k\,\mathcal N\!\left(\mathbf{x}\mid\mu_k,\Sigma_k+\sigma(t)^2I\right)
+	}{
+	p_t(\mathbf{x})
+	}
+\end{equation}
+is the posterior responsibility of component \(k\).
+We can therefore compare both the learned score field and the distribution of
+generated samples directly with known ground-truth quantities.
+
+
+We trained a score-based VE-SDE model on \(10{,}000\) samples from the
+two-component GMM for 400 epochs and generated \(5{,}000\) new
+samples using 1,000 reverse Euler-Maruyama steps. 
+Figure~\ref{fig:gmm_panel}
+shows that the generated distribution reproduces the asymmetric two-mode
+structure of the target distribution.
+
+To quantify recovery, we fitted a two-component GMM to the
+generated samples. 
+The generated mixture recovers the component weights and means closely. 
+In particular, the
+dominant left component has recovered weight \(0.896\), compared with the true
+weight \(0.9\), while the smaller right component has recovered weight \(0.104\),
+compared with \(0.1\).
+The covariance of the dominant left component is also recovered:
+its horizontal variance is \(0.994\) compared to the true value \(1.0\).
+Thus, the model learns both the locations and
+the spread of the modes.
+
+% \begin{table}[h]
+% \centering
+% \caption{True GMM parameters and parameters recovered from generated samples.}
+% \label{tab:gmm-recovery}
+% \begin{tabular}{c c c c}
+% \hline
+% Component & weight & mean & covariance \\
+% \hline
+% True left &
+% $0.900$ &
+% $(-2.0,\,0.0)$ &
+% $\begin{pmatrix}1.0 & 0 \\ 0 & 0.01\end{pmatrix}$ \\
+%
+% Generated left &
+% $0.896$ &
+% $(-2.001,\,-0.002)$ &
+% $\begin{pmatrix}0.994 & -0.002 \\ -0.002 & 0.011\end{pmatrix}$ \\[3pt]
+%
+% True right &
+% $0.100$ &
+% $(2.0,\,0.0)$ &
+% $\begin{pmatrix}0.3 & 0 \\ 0 & 0.3\end{pmatrix}$ \\
+%
+% Generated right &
+% $0.104$ &
+% $(1.996,\,0.013)$ &
+% $\begin{pmatrix}0.359 & 0.001 \\ 0.001 & 0.338\end{pmatrix}$ \\
+% \hline
+% \end{tabular}
+% \end{table}
+See Figure~\ref{fig:gmm_panel} for corresponding sample visualization.
+
+\begin{table}[h]
+\centering
+\small
+\setlength{\tabcolsep}{5pt}
+\renewcommand{\arraystretch}{1.1}
+\caption{True GMM parameters and parameters recovered from generated samples. See Figure~\ref{fig:gmm_panel}.}
+\label{tab:gmm-recovery}
+\begin{tabular}{l r c c}
+\toprule
+Component & weight & mean & covariance \\
+\midrule
+True left      & $0.900$ & $(-2.0,\,0.0)$        & $\left(\begin{smallmatrix}1.0 & 0\\ 0 & 0.01\end{smallmatrix}\right)$ \\
+Generated left & $0.896$ & $(-2.001,\,-0.002)$   & $\left(\begin{smallmatrix}0.994 & -0.002\\ -0.002 & 0.011\end{smallmatrix}\right)$ \\
+\addlinespace[2pt]
+True right      & $0.100$ & $(2.0,\,0.0)$        & $\left(\begin{smallmatrix}0.3 & 0\\ 0 & 0.3\end{smallmatrix}\right)$ \\
+Generated right & $0.104$ & $(1.996,\,0.013)$    & $\left(\begin{smallmatrix}0.359 & 0.001\\ 0.001 & 0.338\end{smallmatrix}\right)$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+The generated samples also reproduce the probability mass in the low-density
+central region: \(14.82\%\) of generated samples satisfy \(\lvert x_1\rvert<1\),
+compared with \(14.64\%\) of real samples.
+The sliced Wasserstein discrepancy
+between real and generated samples was \(0.0279\), where lower values indicate
+closer distributions.
+Finally, the nearest-neighbour novelty ratio was \(0.974\):
+generated samples were not systematically closer to training samples than
+real samples were, which is consistent with sampling rather than direct copying.
+
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.8\textwidth]{images/GMM_asym.png}
+    \caption{GMM training curve, real data and generated sample. Recovered mixture parameters shown in Table~\ref{tab:gmm-recovery}.}
+    \label{fig:gmm_panel}
+\end{figure}
+
+
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.9\textwidth]{images/numberSteps.png}
+    \caption{GMM samples generated using different numbers of reverse
+    Euler--Maruyama steps.}
+    \label{fig:gmm-sampling-steps}
+\end{figure}
+
+
+\paragraph{Effect of the number of reverse-sampling steps.}
+In Figure~\ref{fig:gmm-sampling-steps}, we compare samples which were generated by the same trained score model using different discretisation of the reverse SDE. Quality improves sharply from 10 to 50 steps, then plateaus: adding 500 steps versus 50 steps yields only marginal improvement. This plateau implies that the residual error is probably due to the learned score approximation rather than discretisation error. 
+
+
+
+
+
+
+
+\paragraph{Comparison with the exact score.}
+GMM provides a controlled test because the score of its noisy distribution,
+$s^\star(\mathbf{x},t)=$, is known
+analytically. For data points perturbed according to
+\[
+\mathbf{x}_t=\mathbf{x}_0+\sigma(t)\boldsymbol{\epsilon},
+\qquad
+\boldsymbol{\epsilon}\sim\mathcal{N}(0,I),
+\]
+we compare this exact score with the neural estimate
+\(s_\theta(\mathbf{x}_t,t)\). The figure reports the relative score error
+\begin{equation}
+	\operatorname{RelErr}(t)
+	=
+	\frac{
+	\mathbb{E}\!\left[
+	\left\|s_\theta(\mathbf{x}_t,t)-s^\star(\mathbf{x}_t,t)\right\|_2
+	\right]
+	}{
+	\mathbb{E}\!\left[
+	\left\|s^\star(\mathbf{x}_t,t)\right\|_2
+	\right]
+	} \, .
+\end{equation}
+
+A value near zero means that the network predicts almost the same
+``denoising direction'' as the exact GMM score. The error is largest at very
+small noise levels, where the narrow Gaussian component gives a sharp and
+therefore difficult score field. At intermediate noise levels the error is
+small, showing that the learned network closely approximates the true score
+and can therefore guide the reverse SDE from noise back towards the two
+Gaussian components.
+
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.65\textwidth]{images/relative_score.png}
+    \caption{
+	Relative error between the learned score network and the exact
+	noise-conditioned GMM score, shown against time \(t\) (left) and noise scale
+	\(\sigma(t)\) on a logarithmic axis (right). This was computed at 25 noise levels uniformly sampled over $t \in [0.02, 1.0]$.
+	}
+    \label{fig:exact_v_network}
+\end{figure}
+
+
+
+\subsection{Two-Moons: MLP and Residual MLP}
+\label{sec:TwoMoons}
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.7\textwidth]{images/moons_basic}
+    \caption{
+	The training curve, a real data example and a generated sample for Moons.
+	}
+    \label{fig:TwoMoonsExample}
+\end{figure}
+
+The Two Moons dataset is a two-dimensional synthetic distribution consisting of two curved clusters generated using sklearn~\cite{SciKitLearn}. 
+We generate $10{,}000$ points with Gaussian noise level $0.05$, using the experiment seed for
+reproducibility, and standardise each coordinate to have approximately zero mean
+and unit variance. We first tested that SBD can work there and then we tried comparing an MLP against a RestNet to see if this architecture made a difference. We find no significant difference. 
+
+
+
+
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.5\textwidth]{images/mlp_resnet}
+\caption{Two-moons normalised SWD against training epochs for an MLP
+($h{=}128$, $d{=}3$) and a residual MLP ($h{=}64$, $d{=}4$) at matched
+parameter count ($\sim$33.7k). Points are means over 4 seeds; bars show the
+standard deviation. The vertical axis is symmetric-log with a linear region
+near zero; negative values indicate a score below the finite-sample floor,
+which is itself estimated from a finite sample and therefore noisy.}
+\label{fig:moons-arch}
+\end{figure}
+
+\begin{figure}[htbp]
+\centering
+\begin{minipage}{0.48\textwidth}
+    \centering
+    \includegraphics[width=\textwidth]{images/moons_depth_threshold}
+    \label{fig:moons-depth-linear}
+\end{minipage}
+\hfill
+\begin{minipage}{0.48\textwidth}
+    \centering
+    \includegraphics[width=\textwidth]{images/moons_trainable_para_scoe}
+    \label{fig:moons-depth-params}
+\end{minipage}
+\caption{Two-Moons depth threshold effect. \textit{Left:} Score vs.\ network depth for three hidden dimensions {20, 50, 80}; the vertical threshold line marks $d=2.5$. \textit{Right:} Score vs.\ trainable parameters on log-log scale, grouped by depth. Both show $d \geq 3$ is required for convergence; width is nearly free. Experimental configuration in Table~\ref{tab:moons-config}.}
+\label{fig:moons-depth-threshold}
+\end{figure}
+
+
+\subsection{MNIST : U-Net Score Model}
+\label{sec:MNIST}
+MNIST consists of $28\times28$ grayscale images of handwritten digits from zero to nine~\cite{mnist, lecun1998gradient}.
+We convert each image to a tensor and rescale pixel intensities from $[0,1]$ to $[-1,1]$. For MLP-based models we flatten to a vector in $\mathbb{R}^{784}$, for U-Net models we preserve the spatial structure as $(1,28,28)$. 
+% Unlike the previous two-dimensional datasets, it has local spatial structure between neighbouring pixels, making it a far richer testbed.
+We found that we must use a Convolution Neural Network (CNN) specifically U-Net,~\cite{UNET}. We also found that increasing the batch size decreased the training time, see Section~\ref{sec:MNIST_batch}.
+
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.7\textwidth]{images/architectureComparison}
+    \caption{
+	Here we show generated MNIST digits from three models, each trained for $50$ epochs with $\sigma_{max} = 30$.
+	The top row is a U-Net with $16$ base channels, a training time of $25.7$ minutes. The middle row is a MLP with a depth of four and width of $600$, a training time of $5.2$ minutes. The bottom row is a U-Net with $32$ base channels, a training time of $63.7$ minutes. The U-Net models generate digits, whereas the MLP is essentially just generating noise, demonstrating the need for CNNs. Classifier confidence scores in Table~\ref{tab:classifier-confidence}	
+	}
+    \label{fig:MNISTArchComparison}
+\end{figure}
+
+
+
+\paragraph{Digit Classifier on our generated Samples}
+
+We trained a digit classifier on real MNIST and evaluated its confidence (max softmax probability) on both real test images and U-Net-generated samples. Of course one can not directly use the generated images as a test set because we don't have a set of labels.
+Classifier confidence serves as a
+learned measure of ``digit-likeness'' without requiring labels for generated samples. See Figure~\ref{fig:MNISTArchComparison} for sample visualizations.
+
+\begin{table}[H]
+\centering
+\caption{Classifier confidence on real vs.\ generated MNIST samples (1000 generated samples per variant, evaluated with 3-epoch CNN trained on real MNIST). See Figure~\ref{fig:MNISTArchComparison}.}
+\label{tab:classifier-confidence}
+\begin{tabular}{lcc}
+\hline
+Model & Mean Confidence & Std Dev \\
+\hline
+Real MNIST (10k test) & 0.9917 & 0.0463 \\
+U-Net c=16 & 0.8079 & 0.1949 \\
+U-Net c=32 & 0.9025 & 0.1557 \\
+\hline
+\end{tabular}
+\end{table}
+
+The wider U-Net (c=32) achieves 0.90 confidence, approaching real data's 0.99, 
+while the baseline (c=16) scores 0.81. For models trained for an hour or less this is quite a strong result and further confirms that CNNs are essential for generating MNIST samples. 
+We did not evaluate a classifier on the MLP generated  images as it is visually very clear that they are essentially noise. 
+
+
+
+
+
+\section{Conclusion and Outlook}
+\label{sec:conclusion}
+We have shown that stochastic differential equations provide a method for generative modelling by gradually transforming data into noise and learning to reverse this process.
+
+
+
+For GMM we have a known score function, allowing us to compare our learned score network against a closed form expression, while also being able to visually compare our generated sample to the training image. 
+
+
+On two-moons we found a clear threshold effect: network depth must be at least 3 for good performance, but beyond that threshold neither additional depth nor width significantly improves the score. We compared MLP and ResidualMLP architectures at matched parameter count: both converge to similar quality by 50 epochs, though the training dynamics and seed-to-seed variance differ. At the scale tested, architecture choice between these two had less impact than depth threshold crossing
+
+
+On MNIST, even very large MLP's (7M parameters) were unable to generate anything other than noise. By comparison U-Nets were very successful. We compared the generated digits with true digits by using a trained classifier to give a confidence interval that the sample was a particular digit, the largest U-net achieving 90\% compared to 99\% on true MNIST is a strong result showing that architecture matters more than parameters.
+
+
+
+Although we have demonstrated that Score Based Diffusion models can implement generative modelling there are two clear directions posed by our work. We did not include the Fourier time embeddings as discussed in Appendix H.2~\cite{ScoreBaseSDE}. Additionally we did not include the Corrector algorithm, this may improve image quality.
+
+
+Another slightly more adventurous direction would be to replace the learned score network with a Neural Stochastic Differential Equation (Neural SDE), which have trainable drift and diffusion coefficients, ~\cite{TzenRaginsky2019}. The Neural SDE would act as a generator from noise to sample instead of a learned score network.
+As Score Based Diffusion are claimed to be more stable than Generative Adversarial Network (GAN)~\cite{ScoreBaseSDE} and Neural SDEs can be trained in a similar way to GANs~\cite{SDE_GAN}, it would be interesting to compare these approaches with respect to sample quality and training stability. 
+ 
+
+
+%
+\section{Appendix}
+
+
+\subsection{Additional MNIST generated samples}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.7\textwidth]{images/mlp_big.png}
+    \caption{All MLP architectures generate only noise, despite varying depths and widths. Four independent runs shown per architecture. mlp\_s30 has $h=600, d=4$, mlp\_deep\_wide has $h=800, d=10$, and mlp\_deep\_medium has $h=600, d=8$. }
+    \label{fig:mlp-failure-appendix}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.7\textwidth]{images/unet.png}
+    \caption{All four U-Net variants generate sharp, recognizable digits consistently across runs. Architectures include baseline (c=16, 1.94M params), wider (c=32, 7.76M params), extended training (c=16, 100 epochs), and ultra-wide (c=64, 31.0M params).}
+    \label{fig:unet-success-appendix}
+\end{figure}
+
+\subsection{Numerical Configurations}
+\label{sec:NumConfig}
+
+\subsubsection{Fixed Hyperparameters}
+\label{sec:FixedHyper}
+For many runs we kept many of the hyperparameters fixed, so unless stated otherwise we use the following configuration and the simulations were performed on a Mac M1 chip. 
+The larger MLP architectures and U-Net's were trained on Allegro, a cluster in Freie Universitat.
+
+\begin{table}[H]
+\centering
+\small
+\setlength{\tabcolsep}{5pt}
+\renewcommand{\arraystretch}{0.95}
+\caption{Hyperparameters held fixed across most experiments.}
+\label{tab:fixed-config}
+\begin{tabular}{l l @{\hskip 2em} l l}
+\toprule
+Parameter & Value & Parameter & Value \\
+\midrule
+Optimizer      & Adam~\cite{kingma2015adam}      & $\sigma_{\min}$              & $0.01$ \\
+Learning rate  & $0.001$                         & $T$ (max diffusion time)     & $1.0$ \\
+Random seed    & $42$                            & Stability floor $\epsilon$   & $10^{-5}$ \\
+EMA decay $\beta$ & $0.99$ (2D), $0.999$ (MNIST)~\cite{ScoreBaseSDE}   & Reverse steps (default)      & $1000$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+
+\subsubsection{Gaussian Mixture Model}
+\label{sec:config_GMM}
+
+\begin{table}[H]
+\centering
+\caption{GMM experiment configuration.}
+\label{tab:gmm-config}
+\begin{tabular}{l l}
+\hline
+Parameter & Value \\
+\hline
+Components & (means $(-2,0)$, $(2,0)$; see Table~\ref{tab:gmm-recovery} for weights/covariances) \\
+Training samples & $10{,}000$ \\
+Generated samples & $5{,}000$ \\
+Score network & MLP, hidden\_dim$=128$, depth$=5$ ($\sim$66,818 parameters) \\
+Epochs & $400$ \\
+$\sigma_{\max}$ & 10 \\
+\hline
+\end{tabular}
+\end{table}
+
+
+\subsubsection{Two-Moons}
+\label{sec:config_Moon}
+
+
+
+\begin{table}[H]
+\centering
+\small
+See Figure~\ref{fig:moons-depth-threshold} for depth-threshold sweep results.
+
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{0.95}
+\caption{Both sweeps use $10{,}000$ training samples
+         with $\sigma_{\min}=0.01$ for Two-Moons. See Figure~\ref{fig:moons-depth-threshold}.}
+\label{tab:moons-config}
+\begin{tabular}{l l l}
+\toprule
+ & Architecture comparison & Depth-threshold sweep \\
+\midrule
+Architectures & MLP $h{=}128$, $d{=}3$ ($\sim$33.7k) & MLP only \\
+              & ResNet $h{=}64$, $d{=}4$ ($\sim$33.7k) & $h\in\{20,50,80\}$, $d\in\{1,2,3,4\}$ \\
+$\sigma_{\max}$ & $10$ & $5$ \\
+Epochs        & $\{10,25,50,100,200\}$ & $200$ \\
+Batch size    & $128$ & $256$ \\
+Sampling steps & $500$ & $300$ \\
+Seeds         & $4$ & $12$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+%
+% \begin{table}[H]
+% \centering
+% \caption{Two-Moons dataset and architecture-comparison configuration.}
+% \label{tab:moons-config}
+% \begin{tabular}{l l}
+% \hline
+% Parameter & Value \\
+% \hline
+% Training samples & $10{,}000$ \\
+% Gaussian noise level & $0.05$ \\
+% $\sigma_{\max}$ & $10$  \\
+% MLP & hidden\_dim$=128$, depth$=3$ ($\sim$33.7k parameters) \\
+% ResMLP & hidden\_dim$=64$, depth$=4$ ($\sim$33.7k parameters, matched) \\
+% Epochs swept & $\{10, 25, 50, 100, 200, 300\}$ \\
+% Seeds per configuration & $3$ \\
+% \hline
+% \end{tabular}
+% \end{table}
+%
+%
+% \begin{table}[H]
+% \centering
+% \caption{Two-Moons network-size sweep configuration (Section~\ref{sec:TwoMoons}).}
+% \label{tab:moons-size-sweep}
+% \begin{tabular}{l l}
+% \hline
+% Parameter & Value \\
+% \hline
+% Architecture & MLP only \\
+% Hidden dimension swept & $\{20, 40, 60, 80\}$ \\
+% Depth swept & $\{2, 3, 5\}$ \\
+% Seeds per configuration & $6$ \\
+% Epochs & $90$ \\
+% \hline
+% \end{tabular}
+% \end{table}
+
+
+\subsubsection{MNIST}
+\label{sec:config_MNIST}
+
+\begin{table}[H]
+\centering
+\small
+\setlength{\tabcolsep}{5pt}
+\renewcommand{\arraystretch}{0.95}
+\caption{MNIST training runs: architecture, noise schedule, and cost.}
+\label{tab:mnist-config}
+\begin{tabular}{l l r r r r}
+\toprule
+Run & Model & Params & $\sigma_{\max}$ & Batch & Time (min) \\
+\midrule
+\texttt{unet\_s30}       & U-Net c=16    & 1.94M & 30 & 128 & 25.7 \\
+\texttt{mlp\_s30}        & MLP h=600 d=4 & 2.02M & 30 & 128 & 5.2 \\
+\texttt{unet\_s10}       & U-Net c=16    & 1.94M & 10 & 128 & 25.6 \\
+\texttt{unet\_s30\_c32}  & U-Net c=32    & 7.76M & 30 & 128 & 63.7 \\
+\texttt{unet\_s30\_bs32} & U-Net c=16    & 1.94M & 30 & 32  & 34.0 \\
+\texttt{unet\_s30\_bs64} & U-Net c=16    & 1.94M & 30 & 64  & 27.7 \\
+\texttt{unet\_s30\_bs256}& U-Net c=16    & 1.94M & 30 & 256 & 23.4 \\
+\bottomrule
+\end{tabular}
+\end{table}
+By $\text{unet}\_s30\_c32$ we mean a U-Net with $32$ base channels, and $\sigma_{max} = 30$. % Note we try using $\sigma_{max}$ below the bound in~\cite{ImprovedTechnique}, and we can see this did produce worse image quality
+
+
+
+
+
+
+
+
+\subsection{MNIST batch size}
+\label{sec:MNIST_batch}
+We also examined the effect of batch size on MNIST training and found it to have a significant impact.
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.5\textwidth]{images/batch_MNIST.png}
+    \caption{Here we show that increasing the batch size decreases the training time. }
+    \label{fig:batch}
+\end{figure}
+
+
+
+
+% --------------------
+% Bibliography
+% --------------------
+
+\printbibliography
+
+\end{document}

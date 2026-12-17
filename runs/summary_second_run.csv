@@ -1,0 +1,3 @@
+name,model,hidden_dim,base_channels,batch_size,sigma_max,epochs,params,train_time_s,train_time_min
+mlp_deep_wide,mlp,800,,128,30.0,50,7023984,1000.7067087339965,16.67844514556661
+mlp_deep_medium,mlp,600,,128,30.0,50,3466984,1016.7823954420019,16.946373257366698
